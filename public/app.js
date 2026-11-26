@@ -77,9 +77,16 @@ function toast(text, kind = 'info') {
   setTimeout(() => node.remove(), 4500);
 }
 
-function banner(text) {
-  $('banner').hidden = !text;
-  $('banner').textContent = text || '';
+let bannerTimer = null;
+/** Show (or with no text, hide) the bar at the top. `delay` waits before showing it. */
+function banner(text, delay = 0) {
+  clearTimeout(bannerTimer);
+  const show = () => {
+    $('banner').hidden = !text;
+    $('banner').textContent = text || '';
+  };
+  if (text && delay) bannerTimer = setTimeout(show, delay);
+  else show();
 }
 
 function formatTime(seconds) {
@@ -280,6 +287,8 @@ function saveSnapshot() {
       })),
       currentId: room.playback.currentId,
       position: Math.floor(livePosition()),
+      playing: room.playback.isPlaying,
+      savedAt: Date.now(),
     }),
   );
 }
@@ -295,7 +304,9 @@ async function offerSnapshot(channelId) {
   }
   if (!snapshot?.queue?.length) return;
   state.room.awaitingRestore = true;
-  await call('channel:restore', snapshot);
+  // How old the copy is, so the server can carry on from the right moment.
+  const age = Math.max(0, Date.now() - (snapshot.savedAt || 0));
+  await call('channel:restore', { ...snapshot, age: snapshot.savedAt ? age : null });
   if (state.room?.channel.id === channelId) state.room.awaitingRestore = false;
 }
 
@@ -304,7 +315,11 @@ async function offerSnapshot(channelId) {
 function connect() {
   socket?.disconnect();
   // Sent again on every reconnect, so a restarted server gets the tickets too.
-  socket = window.io({ auth: (send) => send({ token: state.token, tickets: savedTickets() }) });
+  socket = window.io({
+    auth: (send) => send({ token: state.token, tickets: savedTickets() }),
+    // A WebSocket first; plain requests only on networks that block it.
+    transports: ['websocket', 'polling'],
+  });
 
   socket.on('hello', async ({ user, token, channels }) => {
     state.me = user;
@@ -340,12 +355,14 @@ function connect() {
       forgetSession();
       showAuth('The server no longer recognises the profile saved in this browser. Choose a nickname to start again.');
     } else {
-      banner('Cannot reach the server. Retrying…');
+      banner('Cannot reach the server. Retrying…', 3000);
     }
   });
 
   socket.on('disconnect', (reason) => {
-    if (reason !== 'io client disconnect') banner('Connection lost. Reconnecting…');
+    // Hosts cut long connections now and then and the page reconnects within
+    // a second or two, so only mention it if it lasts.
+    if (reason !== 'io client disconnect') banner('Connection lost. Reconnecting…', 3000);
   });
 
   socket.on('channels', (channels) => {

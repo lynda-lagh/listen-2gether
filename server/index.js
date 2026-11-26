@@ -58,6 +58,9 @@ function shutdown() {
   if (stopping) return;
   stopping = true;
   setTimeout(() => process.exit(0), 8000).unref(); // do not hang forever
+  // Close the live connections so every page reconnects straight away (to the
+  // new copy of the server, when this is a redeploy), then save and stop.
+  io.close();
   flushNow().finally(() => process.exit(0));
 }
 process.on('SIGINT', shutdown);

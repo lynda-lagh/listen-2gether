@@ -5,11 +5,29 @@
 // That is fine: visitors' browsers hold signed passes for their profile and
 // channels (see auth.js), and the server rebuilds from those.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-export const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
+// Some hosts only allow writing to the temporary folder: use it when the
+// normal data folder cannot be written to.
+function pickDataDir() {
+  const wanted = process.env.DATA_DIR || path.join(ROOT, 'data');
+  try {
+    fs.mkdirSync(wanted, { recursive: true });
+    fs.accessSync(wanted, fs.constants.W_OK);
+    const probe = path.join(wanted, '.write-test');
+    fs.writeFileSync(probe, '');
+    fs.rmSync(probe);
+    return wanted;
+  } catch {
+    const fallback = path.join(os.tmpdir(), 'lets-listen-together-data');
+    fs.mkdirSync(fallback, { recursive: true });
+    return fallback;
+  }
+}
+export const DATA_DIR = pickDataDir();
 const FILE = path.join(DATA_DIR, 'db.json');
 const BACKUP = path.join(DATA_DIR, 'db.backup.json');
 const TMP = path.join(DATA_DIR, 'db.tmp.json');

@@ -585,7 +585,7 @@ export function setupRealtime(io) {
 
     // A member's browser hands back the queue it remembered, for a channel
     // rebuilt after a restart. Only the first copy is used, and only once.
-    handle('channel:restore', async ({ queue, currentId, position }) => {
+    handle('channel:restore', async ({ queue, currentId, position, playing, age }) => {
       const ch = openChannel();
       return withLock(ch.id, async () => {
         if (!ch.restored || ch.queueRestored || ch.queue.length) return { restored: false };
@@ -617,18 +617,24 @@ export function setupRealtime(io) {
 
         ch.queue = items;
         for (const item of items) if (item.status === 'pending') enqueueResolve(ch, item);
-        // Come back paused where it was; an admin presses play to continue.
         const current = items.find((item) => item.id === currentId && item.videoId);
-        const at = Number(position);
-        ch.playback = {
-          currentId: current ? current.id : null,
-          isPlaying: false,
-          position: current && Number.isFinite(at) && at > 0 ? Math.min(at, current.duration || at) : 0,
-          updatedAt: Date.now(),
-        };
+        const savedAt = Number(position);
+        const elapsed = Number(age) / 1000;
+        // If music was playing moments ago (a quick restart), carry on from
+        // where it would be by now. Otherwise come back paused where it was.
+        const resume = !!current && playing === true && Number.isFinite(elapsed) && elapsed >= 0 && elapsed < 180;
+        let at = current && Number.isFinite(savedAt) && savedAt > 0 ? savedAt : 0;
+        if (resume) at += elapsed;
+        if (current?.duration > 0) at = Math.min(at, current.duration);
+        ch.playback = { currentId: current ? current.id : null, isPlaying: resume, position: at, updatedAt: Date.now() };
         broadcastQueue(ch);
         broadcastPlayback(ch);
-        postSystem(ch, 'The server restarted, so the chat history is gone. The queue was recovered: an admin can press play to continue.');
+        postSystem(
+          ch,
+          resume
+            ? 'The server restarted, so the chat history is gone. The music carries on.'
+            : 'The server restarted, so the chat history is gone. The queue was recovered: an admin can press play to continue.',
+        );
         return { restored: true };
       });
     });

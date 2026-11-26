@@ -46,22 +46,23 @@ What follows from this:
 - **Same Wi-Fi**: run `ipconfig`, find your IPv4 address (for example `192.168.1.20`), and open `http://192.168.1.20:3000` yourself before copying an invite link.
 - **Over the internet**: host it. See below.
 
-## Free hosting on Render
+## Free hosting on Netlify
 
-The app needs a host that runs one Node.js server (Vercel and Netlify are built for a different kind of app). Render's free plan does that. Its disk is wiped whenever the server restarts or goes to sleep, which is what the browser-kept passes above are for.
+The app needs a host that keeps one Node.js server running with live connections. Netlify does this with its **Server** feature (in Early Access: free for now, and details may change). The settings are already in `netlify.toml`, and `netlify/server/index.mjs` is the entry point Netlify looks for.
 
-1. Put this folder in a GitHub repository (without `node_modules` and `data`; `.gitignore` already excludes them).
-2. On render.com: **New > Web Service**, pick the repository, then set:
-   - Build command: `npm install`
-   - Start command: `npm start`
-   - Instance type: **Free**
-   - Health check path (optional, under Advanced): `/healthz`
-3. Add two environment variables:
-   - `SESSION_SECRET`: a long random text (Render's **Generate** button makes one). **Never change it afterwards**: it is the key that signs every pass, and changing it makes every browser a stranger again.
-   - `TRUST_PROXY`: `1`
-4. Deploy, then open the address Render gives you and create your channel there.
+1. On app.netlify.com: **Add new project > Import an existing project**, choose GitHub and pick this repository. Leave the build settings as they are (they come from `netlify.toml`).
+2. In **Project configuration > Environment variables**, add `SESSION_SECRET` with a long random text (40 characters or more, letters and numbers). **Never change it afterwards**: it is the key that signs every pass, and changing it makes every browser a stranger again.
+3. In **Deploys**, choose **Trigger deploy > Deploy project** so the server picks up the variable.
+4. Open the address Netlify gives you and create your channel there.
 
-On the free plan the server sleeps after 15 minutes without visitors, and the first visit afterwards takes about a minute to wake it.
+How Netlify behaves, and what the app does about it:
+
+- The server stops after 5 minutes with nobody connected, and the next visit is slower while it wakes up. Profiles, channels, roles and the queue come back from the browsers; chat history does not.
+- The server is replaced at least every 8 hours and on every deploy. Pages reconnect by themselves and the music carries on.
+- Each live connection is cut after 30 minutes. The page reconnects within a second or two; the music does not stop.
+- The free plan runs one copy of the server, which is what keeps everyone in the same room. The server runs in Frankfurt (`region` in `netlify.toml`; `cmh` is US East).
+
+Vercel is not a good fit: on its free plan every live connection is cut after 5 minutes and visitors can land on separate copies of the server that do not see each other.
 
 ## Good to know
 
@@ -80,4 +81,6 @@ On the free plan the server sleeps after 15 minutes without visitors, and the fi
 - `server/resolver.js`: reads YouTube and Spotify links, and searches
 - `server/store.js`: saves to `data/db.json`
 - `public/`: the web page (`index.html`, `style.css`, `app.js`, `player.js`)
+- `netlify.toml`, `netlify/server/index.mjs`: hosting on Netlify
+- `scripts/copy-client.js`: refreshes `public/vendor/socket.io.min.js` (`npm run build`)
 - `test/`: automated checks, run with `npm test`

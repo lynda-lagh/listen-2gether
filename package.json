@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
+    "build": "node scripts/copy-client.js",
     "test": "node --test"
   },
   "engines": {

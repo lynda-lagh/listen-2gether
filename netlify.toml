@@ -1,0 +1,14 @@
+# Netlify settings.
+# The pages in public/ are served directly; everything else (the guest
+# sign-in and the live connection) goes to the server in netlify/server/.
+
+[build]
+  command = "npm run build"
+  publish = "public"
+
+[build.environment]
+  NODE_VERSION = "24"
+
+[server]
+  # Where the server runs: "fra" is Frankfurt (Europe), "cmh" is Ohio (US East).
+  region = "fra"
