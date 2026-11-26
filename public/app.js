@@ -65,7 +65,6 @@ const state = {
   volume: Number(store.get('volume') ?? 80),
   muted: store.get('muted') === '1',
   seeking: false,
-  openMenu: null,
 };
 let socket = null;
 
@@ -128,8 +127,6 @@ async function act(event, payload, timeoutMs) {
   return res;
 }
 
-const myRole = () => state.room?.channel.myRole || null;
-const amAdmin = () => ['creator', 'admin'].includes(myRole());
 const currentItem = () => state.room?.queue.find((item) => item.id === state.room.playback.currentId) || null;
 
 function livePosition() {
@@ -379,15 +376,8 @@ function connect() {
     'members',
     forRoom(({ members }) => {
       state.room.members = members;
-      const me = members.find((member) => member.id === state.me.id);
-      const roleChanged = me && me.role !== state.room.channel.myRole;
-      if (me) state.room.channel.myRole = me.role;
       renderMembers();
       renderRoomHead();
-      if (roleChanged) {
-        renderQueue();
-        renderPlayback();
-      }
     }),
   );
 
@@ -435,8 +425,7 @@ function connect() {
 
   socket.on('channel:closed', ({ channelId, reason }) => {
     if (state.room?.channel.id !== channelId) return;
-    if (reason === 'removed') toast('You were removed from that channel.', 'error');
-    if (reason === 'deleted') toast('That channel was deleted.');
+    if (reason === 'deleted') toast('That channel was closed.');
     closeRoom();
   });
 }
@@ -458,7 +447,6 @@ function renderChannels() {
           },
           el('span', { class: 'channel-icon' }, ch.name.charAt(0).toUpperCase()),
           el('span', { class: 'channel-name' }, ch.name),
-          ch.role !== 'member' && el('span', { class: 'tag' }, ch.role === 'creator' ? 'owner' : 'admin'),
         ),
       ),
     ),
@@ -548,13 +536,12 @@ $('invite-share').addEventListener('click', () => {
 });
 
 $('leave-channel').addEventListener('click', async () => {
-  if (!confirm(`Leave “${state.room.channel.name}”? You will need an invite link to come back.`)) return;
+  const last = state.room.members.length <= 1;
+  const warning = last
+    ? 'You are the last member, so the channel and its queue will be deleted.'
+    : 'You will need an invite link to come back.';
+  if (!confirm(`Leave “${state.room.channel.name}”? ${warning}`)) return;
   await act('channel:leave');
-});
-
-$('delete-channel').addEventListener('click', async () => {
-  if (!confirm(`Delete “${state.room.channel.name}” for everyone? This cannot be undone.`)) return;
-  await act('channel:delete');
 });
 
 function renderRoomHead() {
@@ -631,28 +618,10 @@ $('composer').addEventListener('submit', async (event) => {
 
 function renderMembers() {
   const { members } = state.room;
-  const mine = myRole();
   $('member-count').textContent = members.length;
-  $('delete-channel').hidden = mine !== 'creator';
-
   $('members').replaceChildren(
     ...members.map((member) => {
       const isMe = member.id === state.me.id;
-      const actions = [];
-      if (!isMe && member.role !== 'creator') {
-        if (member.role === 'member' && amAdmin()) {
-          actions.push(['Make admin', () => act('member:role', { userId: member.id, role: 'admin' })]);
-        }
-        if (member.role === 'admin' && mine === 'creator') {
-          actions.push(['Make member', () => act('member:role', { userId: member.id, role: 'member' })]);
-        }
-        if (mine === 'creator' || (mine === 'admin' && member.role === 'member')) {
-          actions.push([
-            'Remove from channel',
-            () => confirm(`Remove ${member.nickname} from the channel?`) && act('member:remove', { userId: member.id }),
-          ]);
-        }
-      }
       const status = member.listening ? 'listening' : member.online ? 'online' : 'offline';
       return el(
         'li',
@@ -662,37 +631,8 @@ function renderMembers() {
           'div',
           { class: 'member-text' },
           el('strong', {}, member.nickname, isMe && el('span', { class: 'you' }, ' (you)')),
-          el('small', {}, `${member.role === 'creator' ? 'owner' : member.role} · ${status}`),
+          el('small', {}, status),
         ),
-        actions.length > 0 &&
-          el(
-            'details',
-            {
-              class: 'menu',
-              open: state.openMenu === member.id,
-              ontoggle: (event) => {
-                if (event.target.open) state.openMenu = member.id;
-                else if (state.openMenu === member.id) state.openMenu = null;
-              },
-            },
-            el('summary', { 'aria-label': `Actions for ${member.nickname}` }, '⋯'),
-            el(
-              'div',
-              { class: 'menu-items' },
-              actions.map(([label, run]) =>
-                el(
-                  'button',
-                  {
-                    onclick: () => {
-                      state.openMenu = null;
-                      run();
-                    },
-                  },
-                  label,
-                ),
-              ),
-            ),
-          ),
       );
     }),
   );
@@ -704,15 +644,13 @@ const thumbnail = (videoId) => `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`
 
 function renderQueue({ reveal = false } = {}) {
   const { queue, playback } = state.room;
-  const admin = amAdmin();
   $('queue-count').textContent = queue.length || '';
   $('queue-empty').hidden = queue.length > 0;
-  $('clear-queue').hidden = !admin || queue.length === 0;
+  $('clear-queue').hidden = queue.length === 0;
 
   $('queue').replaceChildren(
     ...queue.map((item) => {
       const current = item.id === playback.currentId;
-      const canRemove = admin || (item.addedBy === state.me.id && !current);
       let detail = item.artist || '';
       if (item.status === 'failed') detail = 'Not available';
       else if (!item.videoId) detail = `${detail ? `${detail} · ` : ''}finding on YouTube…`;
@@ -725,11 +663,9 @@ function renderQueue({ reveal = false } = {}) {
           'button',
           {
             class: 'track-main',
-            title: admin ? 'Play this now' : 'Only admins can pick what plays',
+            title: 'Play this now',
             onclick: () => {
-              if (current) return;
-              if (!admin) return toast('Only admins can pick what plays. Ask an admin.', 'error');
-              act('queue:play', { itemId: item.id });
+              if (!current) act('queue:play', { itemId: item.id });
             },
           },
           item.videoId
@@ -745,14 +681,13 @@ function renderQueue({ reveal = false } = {}) {
             ? el('span', { class: `eq ${playback.isPlaying ? '' : 'still'}` }, el('i'), el('i'), el('i'))
             : el('span', { class: 'track-time' }, item.duration ? formatTime(item.duration) : ''),
         ),
-        canRemove &&
-          el('button', {
-            class: 'icon-btn small',
-            title: 'Remove from the queue',
-            'aria-label': `Remove ${title}`,
-            innerHTML: ICONS.remove,
-            onclick: () => act('queue:remove', { itemId: item.id }),
-          }),
+        el('button', {
+          class: 'icon-btn small',
+          title: 'Remove from the queue',
+          'aria-label': `Remove ${title}`,
+          innerHTML: ICONS.remove,
+          onclick: () => act('queue:remove', { itemId: item.id }),
+        }),
       );
     }),
   );
@@ -874,7 +809,6 @@ $('add-form').addEventListener('submit', async (event) => {
 function renderPlayback() {
   const item = currentItem();
   const playing = !!item && state.room.playback.isPlaying;
-  const admin = amAdmin();
 
   const title = item ? item.title || 'Loading title…' : 'Nothing playing';
   $('now-title').textContent = title;
@@ -888,13 +822,8 @@ function renderPlayback() {
   $('player-idle').hidden = !!item;
   document.title = item ? `${playing ? '▶ ' : ''}${title} · Let's Listen Together` : "Let's Listen Together";
 
-  for (const id of ['play', 'mini-play']) {
-    setIcon($(id), playing ? 'pause' : 'play');
-    $(id).classList.toggle('locked', !admin);
-  }
-  for (const id of ['previous', 'next']) $(id).classList.toggle('locked', !admin);
-  $('seek').disabled = !admin || !item || !(item.duration > 0);
-  $('role-note').hidden = admin;
+  for (const id of ['play', 'mini-play']) setIcon($(id), playing ? 'pause' : 'play');
+  $('seek').disabled = !item || !(item.duration > 0);
   $('queue').querySelector('.current .eq')?.classList.toggle('still', !playing);
 
   player.sync(
@@ -920,22 +849,17 @@ function tick() {
 }
 setInterval(tick, 500);
 
-function requireAdmin() {
-  if (amAdmin()) return true;
-  toast('Only admins can control the music here. Ask an admin.', 'error');
-  return false;
-}
-
+// Everyone in a channel controls the music.
 function togglePlay(event) {
   event.stopPropagation();
-  if (!state.room || !requireAdmin()) return;
+  if (!state.room) return;
   const playing = currentItem() && state.room.playback.isPlaying;
   act(playing ? 'playback:pause' : 'playback:play');
 }
 $('play').addEventListener('click', togglePlay);
 $('mini-play').addEventListener('click', togglePlay);
-$('next').addEventListener('click', () => requireAdmin() && act('playback:next'));
-$('previous').addEventListener('click', () => requireAdmin() && act('playback:previous'));
+$('next').addEventListener('click', () => state.room && act('playback:next'));
+$('previous').addEventListener('click', () => state.room && act('playback:previous'));
 
 $('seek').addEventListener('input', () => {
   state.seeking = true;

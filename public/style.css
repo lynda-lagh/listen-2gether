@@ -84,7 +84,6 @@ input::placeholder { color: var(--muted); }
 .icon-btn.play:hover { background: #fff; }
 .icon-btn.play.main { width: 52px; height: 52px; }
 .icon-btn.play.main svg { width: 28px; height: 28px; }
-.icon-btn.locked { opacity: 0.45; }
 
 .tag {
   font-size: 11px;
@@ -279,7 +278,6 @@ input[type="range"]:disabled { opacity: 0.55; }
 .controls { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 4px 16px 8px; position: relative; }
 .volume { position: absolute; right: 12px; display: flex; align-items: center; width: 118px; }
 .volume input { flex: 1; }
-.role-note { text-align: center; font-size: 12.5px; color: var(--muted); padding: 0 16px 8px; }
 
 .add { display: flex; gap: 8px; padding: 8px 16px 12px; border-bottom: 1px solid var(--border); }
 
@@ -323,13 +321,6 @@ input[type="range"]:disabled { opacity: 0.55; }
 .member-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .you { color: var(--muted); font-weight: 400; }
 
-.menu { position: relative; }
-.menu summary { list-style: none; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; cursor: pointer; font-size: 20px; color: var(--muted); }
-.menu summary::-webkit-details-marker { display: none; }
-.menu summary:hover, .menu[open] summary { background: var(--surface-3); color: var(--text); }
-.menu-items { position: absolute; right: 0; top: 36px; z-index: 5; min-width: 190px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 4px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); }
-.menu-items button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 8px 10px; border-radius: 7px; }
-.menu-items button:hover { background: var(--surface-3); }
 .channel-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 14px 4px; margin-top: 8px; border-top: 1px solid var(--border); }
 
 /* ---------------------------------------------------------------- dialogs */

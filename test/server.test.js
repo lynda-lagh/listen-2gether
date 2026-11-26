@@ -78,6 +78,10 @@ function next(socket, event, match = () => true, timeoutMs = 4000) {
   });
 }
 
+/** Send an action the server may not know at all: resolves to null if nothing answers. */
+const callIfExists = (socket, event, payload = {}) =>
+  Promise.race([call(socket, event, payload), new Promise((resolve) => setTimeout(() => resolve(null), 400))]);
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const VIDEOS = ['dQw4w9WgXcQ', '9bZkp7q19f0'];
 
@@ -116,7 +120,7 @@ test('guests: a nickname is enough, and a pass cannot be forged', async () => {
   saved.alice = { token: renamed.token, id: alice.user.id };
 });
 
-test('channels, permissions and synced playback', async () => {
+test('channels where everyone is equal, and synced playback', async () => {
   const bobPass = await guest('Bob');
   const { socket: alice } = await connect(saved.alice.token);
   const { socket: bob, hello: bobHello } = await connect(bobPass.token);
@@ -126,7 +130,7 @@ test('channels, permissions and synced playback', async () => {
   const created = await call(alice, 'channel:create', { name: 'Road trip' });
   assert.equal(created.ok, true);
   const opened = await call(alice, 'channel:open', { channelId: created.channelId });
-  assert.equal(opened.state.channel.myRole, 'creator');
+  assert.equal(opened.state.members.length, 1);
   const invite = opened.state.channel.invite;
 
   // Bob cannot open it until he uses the invite link.
@@ -135,7 +139,7 @@ test('channels, permissions and synced playback', async () => {
   const joined = await call(bob, 'channel:join', { invite });
   assert.equal(joined.channelId, created.channelId);
   const bobState = (await call(bob, 'channel:open', { channelId: created.channelId })).state;
-  assert.equal(bobState.channel.myRole, 'member');
+  assert.ok(bobState.members.every((member) => !('role' in member)), 'nobody has a role');
   assert.equal(bobState.members.length, 2);
 
   // A member adds two tracks to an idle room: the first starts for everyone.
@@ -149,24 +153,32 @@ test('channels, permissions and synced playback', async () => {
   assert.deepEqual(queue.map((item) => item.videoId), VIDEOS);
   assert.equal(started.playback.currentId, queue[0].id);
 
-  // Members cannot control playback; admins can, and everyone is told.
-  const denied = await call(bob, 'playback:pause');
-  assert.equal(denied.ok, false);
-  assert.equal(denied.needAdmin, true);
-  assert.equal((await call(bob, 'playback:seek', { position: 30 })).ok, false);
-  assert.equal((await call(bob, 'playback:next')).ok, false);
-
-  let update = next(bob, 'playback', (p) => !p.playback.isPlaying);
-  assert.equal((await call(alice, 'playback:pause')).ok, true);
+  // Every member controls playback, and everyone is told about each change.
+  let update = next(alice, 'playback', (p) => !p.playback.isPlaying);
+  assert.equal((await call(bob, 'playback:pause')).ok, true, 'someone who did not create the channel can pause');
   await update;
 
-  update = next(bob, 'playback', (p) => p.playback.position === 50);
-  await call(alice, 'playback:seek', { position: 50 });
+  update = next(alice, 'playback', (p) => p.playback.position === 50);
+  assert.equal((await call(bob, 'playback:seek', { position: 50 })).ok, true, 'and can seek');
   await update;
 
   update = next(bob, 'playback', (p) => p.playback.isPlaying);
   await call(alice, 'playback:play');
   assert.equal((await update).playback.position, 50);
+
+  // Anyone can skip and pick a track.
+  update = next(alice, 'playback', (p) => p.playback.currentId === queue[1].id);
+  assert.equal((await call(bob, 'playback:next')).ok, true, 'someone who did not create the channel can skip');
+  await update;
+  update = next(alice, 'playback', (p) => p.playback.currentId === queue[0].id);
+  assert.equal((await call(bob, 'queue:play', { itemId: queue[0].id })).ok, true, 'and can pick a track');
+  await update;
+  // Someone outside the channel controls nothing.
+  const stranger = await connect((await guest('Stranger')).token);
+  assert.equal((await call(stranger.socket, 'playback:pause')).ok, false);
+  update = next(bob, 'playback', (p) => p.playback.position === 50);
+  await call(alice, 'playback:seek', { position: 50 });
+  await update;
 
   // Someone who joins later gets the live position, not the start.
   await sleep(1100);
@@ -196,19 +208,22 @@ test('channels, permissions and synced playback', async () => {
   await call(bob, 'player:ended', { itemId: queue[1].id });
   assert.equal((await update).playback.isPlaying, false);
 
-  // Promote Bob: now he can control playback, and his ticket says so.
-  const promoted = next(bob, 'members', (m) => m.members.find((x) => x.nickname === 'Bob')?.role === 'admin');
-  const bobList = next(bob, 'channels', (list) => list[0]?.role === 'admin');
-  assert.equal((await call(carol, 'member:role', { userId: bobPass.user.id, role: 'admin' })).ok, false);
-  assert.equal((await call(alice, 'member:role', { userId: bobPass.user.id, role: 'admin' })).ok, true);
-  await promoted;
-  saved.bob = { token: bobPass.token, id: bobPass.user.id, tickets: (await bobList).map((ch) => ch.ticket) };
+  // There are no owners or admins: nobody can remove someone else, hand out
+  // roles or delete the channel under the others, not even its creator.
+  assert.equal(await callIfExists(alice, 'member:remove', { userId: bobPass.user.id }), null);
+  assert.equal(await callIfExists(alice, 'member:role', { userId: bobPass.user.id, role: 'admin' }), null);
+  assert.equal(await callIfExists(alice, 'channel:delete'), null);
+  assert.equal((await call(bob, 'channel:open', { channelId: created.channelId })).state.members.length, 3);
+  saved.bob = {
+    token: bobPass.token,
+    id: bobPass.user.id,
+    tickets: (await connect(bobPass.token)).hello.channels.map((ch) => ch.ticket),
+  };
   update = next(alice, 'playback', (p) => p.playback.isPlaying && p.playback.currentId === queue[0].id);
   assert.equal((await call(bob, 'playback:play')).ok, true);
   await update;
 
   // Odd ids from a client must not be able to touch anything.
-  assert.equal((await call(alice, 'member:role', { userId: '__proto__', role: 'admin' })).ok, false);
   assert.equal((await call(alice, 'channel:open', { channelId: '__proto__' })).ok, false);
 
   // Chat reaches everyone in the room.
@@ -216,11 +231,19 @@ test('channels, permissions and synced playback', async () => {
   await call(alice, 'chat:send', { text: 'hello there' });
   assert.equal((await message).message.text, 'hello there');
 
-  // Removing a member closes the channel for them, and their old ticket is no use.
+  // Anyone can remove any track, including one somebody else added.
+  let queueUpdate = next(bob, 'queue', (q) => q.queue.length === 3);
+  await call(alice, 'queue:addVideos', { videoIds: ['kJQP7kiw5Fk'] });
+  const extra = (await queueUpdate).queue[2];
+  queueUpdate = next(alice, 'queue', (q) => q.queue.length === 2);
+  assert.equal((await call(bob, 'queue:remove', { itemId: extra.id })).ok, true);
+  await queueUpdate;
+
+  // Leaving closes the channel for that person, and their old ticket is no use.
   const carolTickets = (await connect(carolPass.token)).hello.channels.map((ch) => ch.ticket);
   const closed = next(carol, 'channel:closed');
-  assert.equal((await call(bob, 'member:remove', { userId: carolPass.user.id })).ok, true);
-  assert.equal((await closed).reason, 'removed');
+  assert.equal((await call(carol, 'channel:leave')).ok, true);
+  assert.equal((await closed).reason, 'left');
   assert.equal((await call(carol, 'channel:open', { channelId: created.channelId })).ok, false);
   assert.deepEqual((await connect(carolPass.token, carolTickets)).hello.channels, []);
 
@@ -244,7 +267,6 @@ test('a normal restart keeps everything', async () => {
   assert.equal(hello.user.nickname, 'Bob');
   assert.equal(hello.channels.length, 1);
   assert.equal(hello.channels[0].name, 'Road trip');
-  assert.equal(hello.channels[0].role, 'admin');
 
   const state = (await call(bob, 'channel:open', { channelId: saved.channelId })).state;
   assert.deepEqual(state.queue.map((item) => item.videoId), VIDEOS);
@@ -265,7 +287,6 @@ test('a restart that wiped the disk: browsers bring profiles, channels and queue
   assert.equal(hello.channels.length, 1);
   assert.equal(hello.channels[0].id, saved.channelId);
   assert.equal(hello.channels[0].name, 'Road trip');
-  assert.equal(hello.channels[0].role, 'admin');
 
   // The queue comes back from the copy his browser kept, paused where it was.
   const opened = (await call(bob, 'channel:open', { channelId: saved.channelId })).state;
@@ -287,11 +308,11 @@ test('a restart that wiped the disk: browsers bring profiles, channels and queue
   // A second copy is not accepted.
   assert.equal((await call(bob, 'channel:restore', { queue: saved.queue })).restored, false);
 
-  // The owner returns later and is the owner again.
+  // Alice returns later and is a member again, like everyone else.
   const { socket: alice, hello: aliceHello } = await connect(saved.alice.token, saved.alice.tickets);
-  assert.equal(aliceHello.channels[0].role, 'creator');
+  assert.equal(aliceHello.channels[0].id, saved.channelId);
   const members = (await call(alice, 'channel:open', { channelId: saved.channelId })).state.members;
-  assert.deepEqual(members.map((m) => `${m.nickname}:${m.role}`).sort(), ['Alice B:creator', 'Bob:admin']);
+  assert.deepEqual(members.map((m) => m.nickname).sort(), ['Alice B', 'Bob']);
 
   // The old invite link still works for someone new.
   const dave = await guest('Dave');
@@ -299,8 +320,17 @@ test('a restart that wiped the disk: browsers bring profiles, channels and queue
   const joined = await call(daveSocket, 'channel:join', { invite: saved.invite });
   assert.equal(joined.channelId, saved.channelId);
 
-  // A channel deleted on purpose stays deleted, even for an old ticket.
-  assert.equal((await call(alice, 'channel:delete')).ok, true);
+  // The newest member can clear the whole queue.
+  await call(daveSocket, 'channel:open', { channelId: saved.channelId });
+  const emptied = next(alice, 'queue', (q) => q.queue.length === 0);
+  assert.equal((await call(daveSocket, 'queue:clear')).ok, true);
+  await emptied;
+
+  // When the last member leaves, the channel is gone for good: old tickets
+  // and the old invite link do not bring it back.
+  assert.equal((await call(alice, 'channel:leave')).ok, true);
+  assert.equal((await call(bob, 'channel:leave')).ok, true);
+  assert.equal((await call(daveSocket, 'channel:leave')).ok, true);
   assert.deepEqual((await connect(saved.bob.token, saved.bob.tickets)).hello.channels, []);
   assert.equal((await call(daveSocket, 'channel:join', { invite: saved.invite })).ok, false);
 });

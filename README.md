@@ -14,11 +14,11 @@ Then open http://localhost:3000.
 ## What it does
 
 - **Guests, no accounts**: pick a nickname and you are in. No email, no password. Your profile and your channels are remembered in your browser, so coming back later needs no typing.
-- **Channels**: create one, share its invite link, and anyone who opens the link joins after choosing a nickname. Roles are owner, admin and member.
+- **Channels**: create one, share its invite link, and anyone who opens the link joins after choosing a nickname.
 - **Links**: paste a YouTube or Spotify link, either in the chat box or in the box under the player. A song, an album or a whole playlist all work.
 - **Search**: type a song or artist name in the box under the player and pick a result.
 - **Synced playback**: everyone hears the same moment of the same song. Late joiners jump to the live position, and the next track starts by itself.
-- **Admin-only controls**: only the owner and admins can play, pause, seek, skip or pick a track. Members can still add songs.
+- **Everyone is equal**: there are no owners or admins. Anyone in a channel can add songs, play, pause, seek, skip, pick a track, remove any track and clear the queue. Nobody can remove another person; each person can leave, and a channel closes for good when its last member leaves.
 - **Listening indicator**: green bars on an avatar mean that person's player is really playing.
 - **Chat**, with a mini player above it.
 - **Player size**: hover the video for two buttons, bigger/smaller and full screen. The size is remembered on each device.
@@ -28,16 +28,15 @@ Then open http://localhost:3000.
 There is no database. The server signs small passes and each browser keeps its own:
 
 - a **profile pass** (who you are),
-- a **ticket per channel** (you are a member, admin or owner of it),
+- a **ticket per channel** (you are a member of it),
 - a **copy of the queue** of the channels you open.
 
-An **invite link** is a signed pass too. If the server restarts with an empty memory, the first member who comes back hands these over and the channel, its roles and its queue are rebuilt. Chat history does not survive such a restart.
+An **invite link** is a signed pass too. If the server restarts with an empty memory, the first member who comes back hands these over and the channel and its queue are rebuilt. Chat history does not survive such a restart.
 
 What follows from this:
 
 - A profile lives in one browser. Another device, another browser, or clearing the browser's site data means starting as a new guest (use an invite link to get back into a channel, as a member).
 - Two guests may have the same nickname.
-- After a wiped restart, a role change made while someone was offline is not known to their browser, so they come back with their earlier role. Someone who was removed and kept their old ticket could come back too.
 
 ## Letting friends in
 
@@ -61,7 +60,7 @@ If you prefer to set it up by hand: **New > Web Service**, build command `npm in
 How the free plan behaves, and what the app does about it:
 
 - The server sleeps after 15 minutes with nobody connected, and the first visit afterwards takes about a minute to wake it.
-- Its disk is wiped at every sleep, restart and deploy. Profiles, channels, roles and the queue come back from the browsers; chat history does not.
+- Its disk is wiped at every sleep, restart and deploy. Profiles, channels and the queue come back from the browsers; chat history does not.
 - After a deploy, pages reconnect by themselves and the music carries on.
 
 Vercel and Netlify's free plans are not a fit: Vercel cuts every live connection after 5 minutes and can split visitors across copies of the server that do not see each other, and Netlify only runs a long-lived server on its newer credit-based plans.
@@ -72,7 +71,7 @@ Vercel and Netlify's free plans are not a fit: Vercel cuts every live connection
 - **Playlist size**: a YouTube playlist link adds its first 100 videos. A Spotify link adds the tracks its public page lists, so a very long playlist may be cut short. A queue holds 500 tracks.
 - **Private playlists** cannot be read. Make them public or unlisted first.
 - **Saved data**: on your own computer everything is also kept in `data/db.json`, and the signing key in `data/secret.txt`.
-- **Empty rooms**: 30 seconds after the last person leaves, the music pauses. An admin presses play to continue.
+- **Empty rooms**: 30 seconds after the last person leaves, the music pauses. Anyone presses play to continue.
 - **Settings**: `PORT` (default 3000), `DATA_DIR` (default `data`), `SESSION_SECRET`.
 
 ## Files

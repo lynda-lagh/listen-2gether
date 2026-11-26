@@ -32,8 +32,6 @@ export function setupRealtime(io) {
 
   // Look up a client-supplied id without ever touching inherited properties.
   const own = (object, key) => (typeof key === 'string' && Object.hasOwn(object, key) ? object[key] : undefined);
-  const roleOf = (ch, userId) => ch.members[userId]?.role || null;
-  const isAdmin = (ch, userId) => ['creator', 'admin'].includes(roleOf(ch, userId));
   const nicknameOf = (userId) => db.users[userId]?.nickname || 'Someone';
   const currentItem = (ch) => ch.queue.find((item) => item.id === ch.playback.currentId) || null;
 
@@ -50,10 +48,9 @@ export function setupRealtime(io) {
       .map((ch) => ({
         id: ch.id,
         name: ch.name,
-        role: ch.members[userId].role,
         // The browser keeps this ticket. If the server ever restarts with an
-        // empty memory, the ticket proves the membership and role again.
-        ticket: issueTicket(ch, userId, ch.members[userId].role),
+        // empty memory, the ticket proves the membership again.
+        ticket: issueTicket(ch, userId),
       }));
   }
 
@@ -92,13 +89,10 @@ export function setupRealtime(io) {
       const ch = own(db.channels, ticket.channelId) || restoreChannel(ticket.channelId, ticket.name);
       if (!ch || ch.members[userId]) continue;
       // A channel that never lost its data knows its members: not being one
-      // means this person left or was removed, and an old ticket changes nothing.
+      // means this person left, and an old ticket changes nothing.
       if (!ch.restored) continue;
       if ((ch.removed?.[userId] || 0) > ticket.issuedAt) continue;
-      let role = ['creator', 'admin', 'member'].includes(ticket.role) ? ticket.role : 'member';
-      const hasOwner = Object.values(ch.members).some((member) => member.role === 'creator');
-      if (role === 'creator' && hasOwner) role = 'admin';
-      ch.members[userId] = { role, joinedAt: Date.now() };
+      ch.members[userId] = { joinedAt: Date.now() };
       broadcastMembers(ch);
       changed = true;
     }
@@ -129,16 +123,10 @@ export function setupRealtime(io) {
       online.add(socket.data.userId);
       if (socket.data.listening) listening.add(socket.data.userId);
     }
-    const rank = { creator: 0, admin: 1, member: 2 };
-    return Object.entries(ch.members)
-      .map(([id, member]) => ({
-        id,
-        nickname: nicknameOf(id),
-        role: member.role,
-        online: online.has(id),
-        listening: listening.has(id),
-      }))
-      .sort((a, b) => rank[a.role] - rank[b.role] || a.nickname.localeCompare(b.nickname));
+    // Everyone in a channel is equal: there are no owners or admins.
+    return Object.keys(ch.members)
+      .map((id) => ({ id, nickname: nicknameOf(id), online: online.has(id), listening: listening.has(id) }))
+      .sort((a, b) => a.nickname.localeCompare(b.nickname));
   }
 
   const publicItem = (item) => ({
@@ -432,7 +420,7 @@ export function setupRealtime(io) {
     }
   }
 
-  /** Close a channel on every device of one person (they left or were removed). */
+  /** Close a channel on every device of one person (they left it). */
   function ejectUser(ch, userId, reason) {
     for (const socket of socketsIn(ch)) {
       if (socket.data.userId !== userId) continue;
@@ -444,7 +432,7 @@ export function setupRealtime(io) {
     sendChannelList(userId);
   }
 
-  function deleteChannel(ch, reason) {
+  function deleteChannel(ch) {
     const memberIds = Object.keys(ch.members);
     for (const socket of socketsIn(ch)) {
       socket.leave(room(ch.id));
@@ -459,15 +447,15 @@ export function setupRealtime(io) {
     }
     forgetChannelTimers(ch.id);
     for (const id of memberIds) {
-      io.to(userRoom(id)).emit('channel:closed', { channelId: ch.id, reason });
+      io.to(userRoom(id)).emit('channel:closed', { channelId: ch.id, reason: 'deleted' });
       sendChannelList(id);
     }
     save();
   }
 
-  function channelState(ch, userId) {
+  function channelState(ch) {
     return {
-      channel: { id: ch.id, name: ch.name, invite: ch.invite, myRole: roleOf(ch, userId) },
+      channel: { id: ch.id, name: ch.name, invite: ch.invite },
       members: membersPayload(ch),
       queue: ch.queue.map(publicItem),
       playback: ch.playback,
@@ -518,11 +506,6 @@ export function setupRealtime(io) {
       if (!ch || !ch.members[userId]) throw new AppError('Open a channel first.');
       return ch;
     }
-    function requireAdmin(ch) {
-      if (!isAdmin(ch, userId)) {
-        throw new AppError('Only admins can control the music here. Ask an admin.', { needAdmin: true });
-      }
-    }
 
     // ------------------------------------------------------------ channels
 
@@ -536,7 +519,7 @@ export function setupRealtime(io) {
         name: clean,
         invite: issueInvite(id, clean),
         createdAt: Date.now(),
-        members: { [userId]: { role: 'creator', joinedAt: Date.now() } },
+        members: { [userId]: { joinedAt: Date.now() } },
         queue: [],
         playback: emptyPlayback(),
         messages: [],
@@ -558,7 +541,7 @@ export function setupRealtime(io) {
       if (!ch) throw new AppError('That invite link is not valid any more.');
       if (!ch.members[userId]) {
         if (channelList(userId).length >= MAX_CHANNELS) throw new AppError('You are in too many channels.');
-        ch.members[userId] = { role: 'member', joinedAt: Date.now() };
+        ch.members[userId] = { joinedAt: Date.now() };
         if (ch.removed) delete ch.removed[userId];
         postSystem(ch, `${nicknameOf(userId)} joined the channel`);
         broadcastMembers(ch);
@@ -576,7 +559,7 @@ export function setupRealtime(io) {
       socket.data.channelId = ch.id;
       cancelEmptyCheck(ch);
       broadcastMembers(ch);
-      return { state: channelState(ch, userId) };
+      return { state: channelState(ch) };
     });
 
     handle('channel:close', async () => {
@@ -633,7 +616,7 @@ export function setupRealtime(io) {
           ch,
           resume
             ? 'The server restarted, so the chat history is gone. The music carries on.'
-            : 'The server restarted, so the chat history is gone. The queue was recovered: an admin can press play to continue.',
+            : 'The server restarted, so the chat history is gone. The queue was recovered: press play to continue.',
         );
         return { restored: true };
       });
@@ -641,68 +624,12 @@ export function setupRealtime(io) {
 
     handle('channel:leave', async () => {
       const ch = openChannel();
-      const wasCreator = roleOf(ch, userId) === 'creator';
       delete ch.members[userId];
       (ch.removed ||= {})[userId] = Date.now(); // tickets from before this moment no longer count
-      const remaining = Object.entries(ch.members);
-      if (!remaining.length) {
-        ejectUser(ch, userId, 'left');
-        deleteChannel(ch, 'left');
-        return;
-      }
-      if (wasCreator) {
-        // Hand the channel to the longest-standing admin, else member.
-        const byAge = (a, b) => a[1].joinedAt - b[1].joinedAt;
-        const heir =
-          remaining.filter(([, member]) => member.role === 'admin').sort(byAge)[0] || remaining.sort(byAge)[0];
-        heir[1].role = 'creator';
-        postSystem(ch, `${nicknameOf(userId)} left. ${nicknameOf(heir[0])} now owns the channel`);
-        sendChannelList(heir[0]);
-      } else {
-        postSystem(ch, `${nicknameOf(userId)} left the channel`);
-      }
       ejectUser(ch, userId, 'left');
-      broadcastMembers(ch);
-      scheduleEmptyCheck(ch);
-      save();
-    });
-
-    handle('channel:delete', async () => {
-      const ch = openChannel();
-      if (roleOf(ch, userId) !== 'creator') throw new AppError('Only the channel owner can delete it.');
-      deleteChannel(ch, 'deleted');
-    });
-
-    // ------------------------------------------------------------- members
-
-    handle('member:role', async ({ userId: targetId, role }) => {
-      const ch = openChannel();
-      const target = own(ch.members, targetId);
-      if (!target || targetId === userId || target.role === 'creator') throw new AppError('That is not possible.');
-      if (!['admin', 'member'].includes(role)) throw new AppError('Unknown role.');
-      const mine = roleOf(ch, userId);
-      // Admins can promote members; only the owner can demote an admin.
-      const allowed = mine === 'creator' || (mine === 'admin' && role === 'admin');
-      if (!allowed) throw new AppError('You do not have permission to do that.');
-      if (target.role === role) return;
-      target.role = role;
-      postSystem(ch, `${nicknameOf(targetId)} is now ${role === 'admin' ? 'an admin' : 'a member'}`);
-      broadcastMembers(ch);
-      sendChannelList(targetId);
-      save();
-    });
-
-    handle('member:remove', async ({ userId: targetId }) => {
-      const ch = openChannel();
-      const target = own(ch.members, targetId);
-      if (!target || targetId === userId || target.role === 'creator') throw new AppError('That is not possible.');
-      const mine = roleOf(ch, userId);
-      const allowed = mine === 'creator' || (mine === 'admin' && target.role === 'member');
-      if (!allowed) throw new AppError('You do not have permission to do that.');
-      delete ch.members[targetId];
-      (ch.removed ||= {})[targetId] = Date.now();
-      postSystem(ch, `${nicknameOf(targetId)} was removed from the channel`);
-      ejectUser(ch, targetId, 'removed');
+      // The last person out closes the channel for good.
+      if (!Object.keys(ch.members).length) return deleteChannel(ch);
+      postSystem(ch, `${nicknameOf(userId)} left the channel`);
       broadcastMembers(ch);
       scheduleEmptyCheck(ch);
       save();
@@ -812,13 +739,7 @@ export function setupRealtime(io) {
       return withLock(ch.id, async () => {
         const item = ch.queue.find((entry) => entry.id === itemId);
         if (!item) return;
-        if (!isAdmin(ch, userId) && item.addedBy !== userId) {
-          throw new AppError('You can only remove tracks you added. Ask an admin.');
-        }
-        if (ch.playback.currentId === item.id) {
-          if (!isAdmin(ch, userId)) throw new AppError('Only admins can remove the track that is playing.');
-          await playNext(ch);
-        }
+        if (ch.playback.currentId === item.id) await playNext(ch);
         ch.queue.splice(ch.queue.indexOf(item), 1);
         broadcastQueue(ch);
         save();
@@ -827,7 +748,6 @@ export function setupRealtime(io) {
 
     handle('queue:clear', async () => {
       const ch = openChannel();
-      requireAdmin(ch);
       return withLock(ch.id, async () => {
         ch.queue = [];
         setCurrent(ch, null);
@@ -838,7 +758,6 @@ export function setupRealtime(io) {
 
     handle('queue:play', async ({ itemId }) => {
       const ch = openChannel();
-      requireAdmin(ch);
       return withLock(ch.id, async () => {
         const item = ch.queue.find((entry) => entry.id === itemId);
         if (!item) return;
@@ -856,10 +775,11 @@ export function setupRealtime(io) {
     });
 
     // ------------------------------------------------------------ playback
+    // Every member of a channel can play, pause, seek, skip and pick a track,
+    // just as every member can add, remove and clear tracks.
 
     handle('playback:play', async () => {
       const ch = openChannel();
-      requireAdmin(ch);
       return withLock(ch.id, async () => {
         if (!currentItem(ch)) {
           if (!(await playFrom(ch, 0))) throw new AppError('Add a song first.');
@@ -880,13 +800,11 @@ export function setupRealtime(io) {
 
     handle('playback:pause', async () => {
       const ch = openChannel();
-      requireAdmin(ch);
       return withLock(ch.id, async () => pause(ch));
     });
 
     handle('playback:seek', async ({ position }) => {
       const ch = openChannel();
-      requireAdmin(ch);
       return withLock(ch.id, async () => {
         const item = currentItem(ch);
         const target = Number(position);
@@ -899,13 +817,11 @@ export function setupRealtime(io) {
 
     handle('playback:next', async () => {
       const ch = openChannel();
-      requireAdmin(ch);
       return withLock(ch.id, async () => playNext(ch));
     });
 
     handle('playback:previous', async () => {
       const ch = openChannel();
-      requireAdmin(ch);
       return withLock(ch.id, async () => {
         const index = ch.queue.findIndex((item) => item.id === ch.playback.currentId);
         if (index < 0) return;

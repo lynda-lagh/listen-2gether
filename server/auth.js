@@ -102,15 +102,15 @@ function legacyUser(token) {
 
 // ------------------------------------------------------------------ channels
 
-/** A ticket that says "guest <userId> is a <role> of channel <id>". */
-export function issueTicket(channel, userId, role) {
-  return sign({ k: 'ch', c: channel.id, n: channel.name, u: userId, r: role, t: Date.now() });
+/** A ticket that says "guest <userId> is a member of channel <id>". */
+export function issueTicket(channel, userId) {
+  return sign({ k: 'ch', c: channel.id, n: channel.name, u: userId, t: Date.now() });
 }
 
 export function readTicket(token) {
   const ticket = verify(token, 'ch');
   if (!ticket) return null;
-  return { channelId: String(ticket.c), name: String(ticket.n), userId: String(ticket.u), role: ticket.r, issuedAt: Number(ticket.t) || 0 };
+  return { channelId: String(ticket.c), name: String(ticket.n), userId: String(ticket.u), issuedAt: Number(ticket.t) || 0 };
 }
 
 /** The code inside an invite link: "the bearer may join channel <id>". */
