@@ -46,23 +46,25 @@ What follows from this:
 - **Same Wi-Fi**: run `ipconfig`, find your IPv4 address (for example `192.168.1.20`), and open `http://192.168.1.20:3000` yourself before copying an invite link.
 - **Over the internet**: host it. See below.
 
-## Free hosting on Netlify
+## Free hosting on Render
 
-The app needs a host that keeps one Node.js server running with live connections. Netlify does this with its **Server** feature (in Early Access: free for now, and details may change). The settings are already in `netlify.toml`, and `netlify/server/index.mjs` is the entry point Netlify looks for.
+The app needs a host that keeps one Node.js server running with live connections. Render's free plan does that, and the settings are already in `render.yaml`.
 
-1. On app.netlify.com: **Add new project > Import an existing project**, choose GitHub and pick this repository. Leave the build settings as they are (they come from `netlify.toml`).
-2. In **Project configuration > Environment variables**, add `SESSION_SECRET` with a long random text (40 characters or more, letters and numbers). **Never change it afterwards**: it is the key that signs every pass, and changing it makes every browser a stranger again.
-3. In **Deploys**, choose **Trigger deploy > Deploy project** so the server picks up the variable.
-4. Open the address Netlify gives you and create your channel there.
+1. On render.com choose **New > Blueprint** and pick this repository.
+2. Confirm. Render creates the web service on the free plan and generates `SESSION_SECRET` by itself.
+3. When the deploy finishes, open the address Render shows and create your channel there.
 
-How Netlify behaves, and what the app does about it:
+If you prefer to set it up by hand: **New > Web Service**, build command `npm install`, start command `npm start`, instance type **Free**, and an environment variable `SESSION_SECRET` made with the **Generate** button.
 
-- The server stops after 5 minutes with nobody connected, and the next visit is slower while it wakes up. Profiles, channels, roles and the queue come back from the browsers; chat history does not.
-- The server is replaced at least every 8 hours and on every deploy. Pages reconnect by themselves and the music carries on.
-- Each live connection is cut after 30 minutes. The page reconnects within a second or two; the music does not stop.
-- The free plan runs one copy of the server, which is what keeps everyone in the same room. The server runs in Frankfurt (`region` in `netlify.toml`; `cmh` is US East).
+**Never change `SESSION_SECRET` afterwards**: it is the key that signs every pass, and changing it makes every browser a stranger again.
 
-Vercel is not a good fit: on its free plan every live connection is cut after 5 minutes and visitors can land on separate copies of the server that do not see each other.
+How the free plan behaves, and what the app does about it:
+
+- The server sleeps after 15 minutes with nobody connected, and the first visit afterwards takes about a minute to wake it.
+- Its disk is wiped at every sleep, restart and deploy. Profiles, channels, roles and the queue come back from the browsers; chat history does not.
+- After a deploy, pages reconnect by themselves and the music carries on.
+
+Vercel and Netlify's free plans are not a fit: Vercel cuts every live connection after 5 minutes and can split visitors across copies of the server that do not see each other, and Netlify only runs a long-lived server on its newer credit-based plans.
 
 ## Good to know
 
@@ -71,7 +73,7 @@ Vercel is not a good fit: on its free plan every live connection is cut after 5 
 - **Private playlists** cannot be read. Make them public or unlisted first.
 - **Saved data**: on your own computer everything is also kept in `data/db.json`, and the signing key in `data/secret.txt`.
 - **Empty rooms**: 30 seconds after the last person leaves, the music pauses. An admin presses play to continue.
-- **Settings**: `PORT` (default 3000), `DATA_DIR` (default `data`), `SESSION_SECRET`, `TRUST_PROXY`.
+- **Settings**: `PORT` (default 3000), `DATA_DIR` (default `data`), `SESSION_SECRET`.
 
 ## Files
 
@@ -81,6 +83,6 @@ Vercel is not a good fit: on its free plan every live connection is cut after 5 
 - `server/resolver.js`: reads YouTube and Spotify links, and searches
 - `server/store.js`: saves to `data/db.json`
 - `public/`: the web page (`index.html`, `style.css`, `app.js`, `player.js`)
-- `netlify.toml`, `netlify/server/index.mjs`: hosting on Netlify
+- `render.yaml`: hosting on Render
 - `scripts/copy-client.js`: refreshes `public/vendor/socket.io.min.js` (`npm run build`)
 - `test/`: automated checks, run with `npm test`

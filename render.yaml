@@ -1,0 +1,20 @@
+# Render settings ("Blueprint"). On render.com choose New > Blueprint and
+# pick this repository: Render reads this file and sets everything up.
+services:
+  - type: web
+    name: listen-2gether
+    runtime: node
+    plan: free
+    # Where the server runs. Others: oregon, ohio, virginia, singapore.
+    # It cannot be changed after the service is created.
+    region: frankfurt
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      # The key that signs every visitor's saved profile. Render creates it
+      # once and keeps it; never change it afterwards.
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: NODE_VERSION
+        value: 24
